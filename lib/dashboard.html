@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MathBoard performance dashboard</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e2e2de;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --bad: #c92a2a; --warn: #a86400; --good: #2b8a3e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --bad: #ff6b6b; --warn: #f0a020; --good: #51cf66;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+.viz-root { background: var(--surface-0); color: var(--text-primary); font: 14px/1.45 system-ui, sans-serif; min-height: 100vh; padding: 20px 28px 60px }
+h1 { font-size: 22px; margin: 0 0 2px }
+h2 { font-size: 16px; margin: 28px 0 4px }
+.sub { color: var(--text-secondary); margin: 0 0 12px }
+.controls { display: flex; gap: 16px; flex-wrap: wrap; align-items: end; margin: 14px 0 6px }
+.controls label { display: flex; flex-direction: column; font-size: 12px; color: var(--text-secondary); gap: 3px }
+select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); max-width: 420px }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px }
+.tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums }
+.tile .k { color: var(--text-secondary); font-size: 12px }
+.tile .d { color: var(--text-secondary); font-size: 12px }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px }
+.chart h3 { font-size: 13px; margin: 0 0 2px; font-weight: 600 }
+.chart .note { color: var(--text-secondary); font-size: 12px; margin: 0 0 6px }
+svg text { fill: var(--text-secondary); font-size: 11px; font-family: inherit }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin: 4px 0 8px }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top }
+th { color: var(--text-secondary); font-weight: 500; font-size: 12px }
+td.n, th.n { text-align: right }
+code { font-size: 12px }
+.findings li { margin: 4px 0 }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 4px; padding: 0 6px; margin-right: 6px; border: 1px solid currentColor }
+.tag.bad { color: var(--bad) } .tag.warn { color: var(--warn) } .tag.good { color: var(--good) }
+.bar { height: 14px; border-radius: 3px; background: var(--series-1) }
+#tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; z-index: 10; white-space: nowrap }
+.empty { color: var(--text-secondary); font-style: italic }
+.stack { display: flex; height: 18px; border-radius: 4px; overflow: hidden; background: var(--grid); gap: 2px }
+.stack span { display: block; height: 100% }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <h1>MathBoard performance dashboard</h1>
+  <p class="sub" id="subtitle"></p>
+  <div class="controls">
+    <label>Run <select id="runSel"></select></label>
+    <label>Compare with <select id="cmpSel"></select></label>
+  </div>
+
+  <h2>What stands out</h2>
+  <div class="card"><ul class="findings" id="findings"></ul></div>
+
+  <h2>Headline numbers</h2>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>How the cost grows with the size of the board</h2>
+  <p class="sub">Each point is measured after the board was filled with that many handwritten strokes. Smooth is 60 frames per second; a frame over 25 ms is visibly late.</p>
+  <div id="scaleLegend" class="legend"></div>
+  <div class="grid2" id="scaleCharts"></div>
+
+  <h2>Where the main thread's time goes</h2>
+  <p class="sub">Share of each scenario's wall time. "Rendering &amp; browser" is painting and canvas rasterisation done by the browser itself, outside JavaScript. Chromium runs only.</p>
+  <div class="card" id="breakdown"></div>
+
+  <h2>Bottlenecks: the slowest JavaScript</h2>
+  <p class="sub">From the CPU profiler, mapped back to the source files. Own time is spent in the function itself; built-in browser calls (canvas drawing, getImageData) are charged to the code that called them.</p>
+  <div class="controls"><label>Scenario <select id="scSel"></select></label></div>
+  <div class="grid2">
+    <div class="card"><h3 style="font-size:13px;margin:0 0 8px">By area of the code</h3><div id="groups"></div></div>
+    <div class="card" style="grid-column: span 2; min-width: 0; overflow-x: auto"><h3 style="font-size:13px;margin:0 0 8px">Functions with the most own time</h3><div id="topfns"></div></div>
+  </div>
+
+  <h2>Start-up</h2>
+  <div class="card" id="loadBox"></div>
+
+  <h2>History of runs</h2>
+  <div id="histLegend" class="legend"></div>
+  <div class="grid2" id="histCharts"></div>
+  <div class="card" style="margin-top:12px; overflow-x:auto" id="runsTable"></div>
+
+  <h2>Live recordings from real lessons (HUD)</h2>
+  <div id="hud"></div>
+</div>
+<div id="tip"></div>
+<script>
+const RUNS = /*__MBPERF_DATA__*/[];
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const fmt = (x, d = 1) => x == null || !Number.isFinite(x) ? '–' : (Math.abs(x) >= 100 ? Math.round(x).toLocaleString() : x.toFixed(d))
+const css = (v) => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(v).trim()
+const SERIES = ['--series-1', '--series-2', '--series-3']
+
+const bench = RUNS.filter((r) => r.scenarios)
+const huds = RUNS.filter((r) => r.kind === 'mbperf-hud')
+const runName = (r) => `${(r.startedAt || '').slice(0, 16).replace('T', ' ')} · ${r.label || r.env?.browser}${r.target?.commit ? ' · ' + r.target.commit : ''}`
+
+// ---------- metric extraction ----------
+const sc = (r, kind, size) => r?.scenarios.find((s) => s.name === `${kind}@${size}`)
+const sizesOf = (r) => [...new Set(r.scenarios.map((s) => s.size))].sort((a, b) => a - b)
+const maxSize = (r) => Math.max(...sizesOf(r))
+const M = {
+  strokeBlocked: { label: 'Main-thread time per new stroke', unit: 'ms', get: (r, n) => sc(r, 'draw', n)?.result.blockedMsPerStroke, lowerBetter: true,
+    note: 'Includes the autosave, live view and sync work each stroke triggers.' },
+  strokeHandler: { label: 'Pen input handling per stroke', unit: 'ms', get: (r, n) => sc(r, 'draw', n)?.result.handlerMsPerStroke?.mean, lowerBetter: true,
+    note: 'Time inside the pen event handlers, summed over one stroke.' },
+  panFps: { label: 'Panning, frames per second', unit: 'fps', get: (r, n) => sc(r, 'pan', n)?.result.monitor.fps, lowerBetter: false, ref: 60,
+    note: 'Middle-button drag, one move per frame.' },
+  panSlow: { label: 'Panning, late frames', unit: '%', get: (r, n) => sc(r, 'pan', n)?.result.monitor.slowFramePct, lowerBetter: true,
+    note: 'Share of frames longer than 25 ms.' },
+  zoomFps: { label: 'Wheel zoom, frames per second', unit: 'fps', get: (r, n) => sc(r, 'zoom', n)?.result.monitor.fps, lowerBetter: false, ref: 60, note: '' },
+  heap: { label: 'JavaScript memory', unit: 'MB', get: (r, n) => {
+      const d = r.scenarios.filter((s) => s.size === n && s.devtools).map((s) => s.devtools.heapMB)
+      if (d.length) return Math.max(...d)
+      return r.sizes.find((s) => s.size === n)?.memory?.usedJSHeapMB
+    }, lowerBetter: true, note: 'Peak JS heap seen at this board size.' },
+  saved: { label: 'Stored data (site storage)', unit: 'KB', get: (r, n) => r.sizes.find((s) => s.size === n)?.storage?.originUsageKB, lowerBetter: true,
+    note: 'Browser estimate for the whole site, includes the saved board.' },
+  idle: { label: 'Busy while idle', unit: '%', get: (r, n) => sc(r, 'idle', n)?.result.monitor.blockedPct, lowerBetter: true, note: 'Should stay near 0.' },
+}
+
+// ---------- tooltip ----------
+const tip = $('tip')
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px' }
+function hideTip() { tip.style.display = 'none' }
+
+// ---------- line chart ----------
+function niceMax(v) { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log10(v)); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p }
+function lineChart({ series, xLabel, unit, ref, xTicks, xFmt = (x) => x.toLocaleString() }) {
+  const W = 360, H = 170, L = 44, R = 22, T = 10, B = 30
+  const pts = series.flatMap((s) => s.points)
+  if (!pts.length) return '<p class="empty">No data</p>'
+  const xs = xTicks || [...new Set(pts.map((p) => p.x))].sort((a, b) => a - b)
+  const xmin = Math.min(...xs), xmax = Math.max(...xs)
+  const ymax = niceMax(Math.max(...pts.map((p) => p.y), ref || 0))
+  const X = (x) => L + (xmax === xmin ? (W - L - R) / 2 : ((x - xmin) / (xmax - xmin)) * (W - L - R))
+  const Y = (y) => T + (1 - y / ymax) * (H - T - B)
+  let g = ''
+  for (let i = 0; i <= 5; i++) {
+    const v = (ymax * i) / 5
+    g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/>`
+    g += `<text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, v < 10 ? 1 : 0)}</text>`
+  }
+  const shown = xs.length > 8 ? xs.filter((_, i) => i % Math.ceil(xs.length / 6) === 0) : xs
+  for (const x of shown) g += `<text x="${X(x)}" y="${H - 12}" text-anchor="middle">${esc(xFmt(x))}</text>`
+  g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">${esc(xLabel)}</text>`
+  if (ref) g += `<line x1="${L}" x2="${W - R}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="var(--text-secondary)" stroke-dasharray="3 3" opacity=".6"/>`
+  series.forEach((s, i) => {
+    const c = `var(${SERIES[i % 3]})`
+    const p = s.points.slice().sort((a, b) => a.x - b.x)
+    if (p.length > 1) g += `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${p.map((q) => `${X(q.x)},${Y(q.y)}`).join(' ')}"/>`
+    for (const q of p) {
+      const t = esc(`<b>${s.name}</b><br>${q.label ?? xFmt(q.x)}: ${fmt(q.y)} ${unit}`)
+      g += `<circle cx="${X(q.x)}" cy="${Y(q.y)}" r="4" fill="${c}" stroke="var(--surface-1)" stroke-width="2"/>`
+      g += `<circle cx="${X(q.x)}" cy="${Y(q.y)}" r="12" fill="transparent" data-tip="${t}"/>`
+    }
+  })
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:520px;display:block" role="img">${g}</svg>`
+}
+document.addEventListener('mousemove', (e) => { const t = e.target.closest?.('[data-tip]'); if (t) showTip(e, t.getAttribute('data-tip')); else hideTip() })
+
+function legend(names) {
+  if (names.length < 2) return ''
+  return names.map((n, i) => `<span><i style="background:var(${SERIES[i % 3]})"></i>${esc(n)}</span>`).join('')
+}
+
+// ---------- findings ----------
+function findings(r) {
+  const out = []
+  const sizes = sizesOf(r), lo = sizes[0], hi = sizes[sizes.length - 1]
+  const add = (level, text) => out.push({ level, text })
+  const a = M.strokeBlocked.get(r, lo), b = M.strokeBlocked.get(r, hi)
+  if (a != null && b != null && hi > lo) {
+    const ratio = b / Math.max(a, 0.5)
+    add(ratio > 3 ? 'bad' : ratio > 1.5 ? 'warn' : 'good',
+      `Each new stroke costs ${fmt(b)} ms of main-thread time on a ${hi.toLocaleString()}-stroke board, against ${fmt(a)} ms on ${lo === 0 ? 'an empty board' : lo + ' strokes'} (${fmt(ratio)}×). Work that repeats over the whole board (saving, validation, live view) is the usual cause.`)
+  }
+  const pf = M.panFps.get(r, hi)
+  if (pf != null) add(pf < 30 ? 'bad' : pf < 55 ? 'warn' : 'good', `Panning runs at ${fmt(pf)} fps with ${hi.toLocaleString()} strokes${pf < 55 ? ': every frame redraws every stroke' : ''}.`)
+  const zf = M.zoomFps.get(r, hi)
+  if (zf != null && zf < 55) add(zf < 30 ? 'bad' : 'warn', `Wheel zoom runs at ${fmt(zf)} fps with ${hi.toLocaleString()} strokes.`)
+  const pan = sc(r, 'pan', hi)
+  if (pan?.devtools && pan.result.monitor.wallMs) {
+    const share = (100 * pan.devtools.otherMs) / pan.result.monitor.wallMs
+    const js = (100 * pan.devtools.scriptMs) / pan.result.monitor.wallMs
+    if (share > 30) add('warn', `While panning at ${hi.toLocaleString()} strokes, the browser's own rendering takes ${fmt(share, 0)}% of the time and JavaScript ${fmt(js, 0)}%: the cost is drawing the strokes, not the app's logic.${r.env?.headless ? ' This run was headless (software rendering); a --headed run uses the real GPU.' : ''}`)
+  }
+  const draw = sc(r, 'draw', hi)
+  const top = draw?.profile?.topSelf?.filter((f) => f.group?.startsWith('src/')).slice(0, 2)
+  if (top?.length) add('warn', `Slowest app code while drawing at ${hi.toLocaleString()} strokes: ${top.map((f) => `<code>${esc(f.fn)}</code> in <code>${esc(f.where)}</code> (${fmt(f.ms)} ms)`).join(', ')}.`)
+  const fab = draw?.profile?.topSelf?.find((f) => f.group === 'fabric')
+  if (fab) add('warn', `Slowest Fabric.js work while drawing: <code>${esc(fab.fn)}</code> (${fmt(fab.ms)} ms, ${fmt(fab.pctOfJs, 0)}% of JavaScript time).`)
+  const idle = M.idle.get(r, hi)
+  if (idle != null) add(idle > 2 ? 'warn' : 'good', `Idle CPU: ${fmt(idle)}% busy while nobody touches the board.`)
+  if (r.errors?.length) add('bad', `${r.errors.length} page error(s) during the run: <code>${esc(r.errors[0]).slice(0, 200)}</code>`)
+  return out
+}
+
+// ---------- render ----------
+function render() {
+  const r = bench[$('runSel').value]
+  const c = $('cmpSel').value === '' ? null : bench[$('cmpSel').value]
+  if (!r) { $('findings').innerHTML = '<li class="empty">No benchmark runs yet. Run <code>mbperf run</code>.</li>'; return }
+  $('subtitle').textContent = `${bench.length} benchmark run(s), ${huds.length} live recording(s). Showing ${r.label || ''} on ${r.env?.browser} ${r.env?.browserVersion || ''}, ${r.env?.headless ? 'headless' : 'headed'}${r.target?.commit ? ', app commit ' + r.target.commit : ''}.`
+  const tags = { bad: 'Problem', warn: 'Watch', good: 'Fine' }
+  $('findings').innerHTML = findings(r).map((f) => `<li><span class="tag ${f.level}">${tags[f.level]}</span>${f.text}</li>`).join('')
+
+  const hi = maxSize(r)
+  const tile = (k, v, unit, d) => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}<span style="font-size:14px;font-weight:400"> ${unit}</span></div><div class="d">${d || ''}</div></div>`
+  const delta = (m, n) => { if (!c) return ''; const a = M[m].get(c, n), b = M[m].get(r, n); if (a == null || b == null) return ''; return `vs ${fmt(a)} in compared run` }
+  const js = r.load?.resources?.script
+  $('tiles').innerHTML =
+    tile('Board ready after start', fmt(r.load?.boardReadyMs, 0), 'ms', c ? `vs ${fmt(c.load?.boardReadyMs, 0)}` : `first paint ${fmt(r.load?.firstPaintMs, 0)} ms`) +
+    tile('JavaScript loaded at start', fmt(js?.decodedKB, 0), 'KB', `${js?.count ?? '–'} file(s)`) +
+    tile(`Time per stroke at ${hi.toLocaleString()}`, fmt(M.strokeBlocked.get(r, hi)), 'ms', delta('strokeBlocked', hi)) +
+    tile(`Pan at ${hi.toLocaleString()} strokes`, fmt(M.panFps.get(r, hi)), 'fps', delta('panFps', hi)) +
+    tile(`Zoom at ${hi.toLocaleString()} strokes`, fmt(M.zoomFps.get(r, hi)), 'fps', delta('zoomFps', hi)) +
+    tile(`JS memory at ${hi.toLocaleString()}`, fmt(M.heap.get(r, hi)), 'MB', delta('heap', hi))
+
+  const runsShown = c ? [r, c] : [r]
+  $('scaleLegend').innerHTML = legend(runsShown.map(runName))
+  $('scaleCharts').innerHTML = ['strokeBlocked', 'strokeHandler', 'panFps', 'panSlow', 'zoomFps', 'heap', 'saved', 'idle'].map((k) => {
+    const m = M[k]
+    const series = runsShown.map((run) => ({ name: runName(run), points: sizesOf(run).map((n) => ({ x: n, y: m.get(run, n), label: `${n.toLocaleString()} strokes` })).filter((p) => p.y != null) }))
+    return `<div class="card chart"><h3>${m.label} (${m.unit})</h3><p class="note">${m.note} ${m.lowerBetter ? 'Lower is better.' : 'Higher is better.'}</p>${lineChart({ series, xLabel: 'strokes on the board', unit: m.unit, ref: m.ref })}</div>`
+  }).join('')
+
+  // breakdown
+  const parts = [['scriptMs', 'JavaScript', '--series-1'], ['otherMs', 'Rendering & browser', '--series-2'], ['layoutStyle', 'Layout & style', '--series-3']]
+  const rows = r.scenarios.filter((s) => s.devtools && s.result?.monitor?.wallMs)
+  $('breakdown').innerHTML = rows.length ? `<div class="legend">${parts.map((p) => `<span><i style="background:var(${p[2]})"></i>${p[1]}</span>`).join('')}<span><i style="background:var(--grid)"></i>Free</span></div>
+    <table><tr><th>Scenario</th><th style="width:55%">Share of wall time</th><th class="n">JS</th><th class="n">Rendering</th><th class="n">Layout+style</th><th class="n">Wall</th></tr>` +
+    rows.map((s) => {
+      const w = s.result.monitor.wallMs, d = s.devtools
+      const v = { scriptMs: d.scriptMs, otherMs: Math.max(0, d.otherMs), layoutStyle: d.layoutMs + d.styleMs }
+      const bars = parts.map((p) => { const pc = Math.min(100, (100 * v[p[0]]) / w); return pc > 0.3 ? `<span style="width:${pc}%;background:var(${p[2]})" data-tip="${esc(`<b>${s.name}</b><br>${p[1]}: ${fmt(v[p[0]])} ms (${fmt(pc, 0)}%)`)}"></span>` : '' }).join('')
+      return `<tr><td>${esc(s.name)}</td><td><div class="stack">${bars}</div></td><td class="n">${fmt(100 * v.scriptMs / w, 0)}%</td><td class="n">${fmt(100 * v.otherMs / w, 0)}%</td><td class="n">${fmt(100 * v.layoutStyle / w, 0)}%</td><td class="n">${fmt(w / 1000)} s</td></tr>`
+    }).join('') + '</table>' : '<p class="empty">This run has no DevTools metrics (only Chromium runs do).</p>'
+
+  // scenario selector for bottlenecks
+  const prev = $('scSel').value
+  const withProf = r.scenarios.filter((s) => s.profile)
+  $('scSel').innerHTML = withProf.map((s) => `<option${s.name === prev ? ' selected' : ''}>${esc(s.name)}</option>`).join('') + (r.load?.profile ? `<option${prev === 'load' ? ' selected' : ''} value="load">start-up</option>` : '')
+  if (!prev && withProf.length) $('scSel').value = withProf.find((s) => s.name === `draw@${hi}`)?.name || withProf[0].name
+  renderBottlenecks()
+  renderLoad(r)
+}
+
+function renderBottlenecks() {
+  const r = bench[$('runSel').value]
+  const name = $('scSel').value
+  const p = name === 'load' ? r.load?.profile : r.scenarios.find((s) => s.name === name)?.profile
+  if (!p) { $('groups').innerHTML = $('topfns').innerHTML = '<p class="empty">No CPU profile (Chromium runs only).</p>'; return }
+  const gmax = Math.max(...p.groups.map((g) => g.ms), 1)
+  $('groups').innerHTML = `<p class="note" style="color:var(--text-secondary);font-size:12px;margin:0 0 8px">JavaScript ${fmt(p.jsMs)} ms · browser native ${fmt(p.nativeMs)} ms · garbage collection ${fmt(p.gcMs)} ms</p><table>` +
+    p.groups.filter((g) => g.group !== '(browser)').map((g) => `<tr><td style="width:45%"><code>${esc(g.group)}</code></td><td><div class="bar" style="width:${(100 * g.ms) / gmax}%" data-tip="${esc(`${g.group}: ${fmt(g.ms)} ms`)}"></div></td><td class="n">${fmt(g.ms)} ms</td><td class="n">${fmt(g.pctOfJs, 0)}%</td></tr>`).join('') + '</table>'
+  $('topfns').innerHTML = `<table><tr><th>Function</th><th>Where</th><th class="n">Own ms</th><th class="n">% of JS</th></tr>` +
+    p.topSelf.slice(0, 20).map((f) => `<tr><td><code>${esc(f.fn)}</code></td><td><code>${esc(f.where)}</code></td><td class="n">${fmt(f.ms)}</td><td class="n">${fmt(f.pctOfJs, 0)}%</td></tr>`).join('') +
+    `</table><p style="color:var(--text-secondary);font-size:12px">Including the functions they call: ${p.topTotal.filter((f) => f.group?.startsWith('src/')).slice(0, 5).map((f) => `<code>${esc(f.fn)}</code> ${fmt(f.ms)} ms`).join(' · ') || '–'}</p>`
+}
+
+function renderLoad(r) {
+  const l = r.load
+  if (!l) { $('loadBox').innerHTML = '<p class="empty">No start-up data.</p>'; return }
+  $('loadBox').innerHTML = `<p style="margin:0 0 8px">Page loaded in ${fmt(l.loadMs, 0)} ms, first paint at ${fmt(l.firstPaintMs, 0)} ms, board usable after ${fmt(l.boardReadyMs, 0)} ms (served from ${esc(r.target?.url)}).</p>
+    <table><tr><th>Biggest files at start</th><th class="n">Size (KB, uncompressed)</th><th class="n">ms</th></tr>${(l.biggest || []).map((b) => `<tr><td><code>${esc(b.name)}</code></td><td class="n">${fmt(b.decodedKB)}</td><td class="n">${fmt(b.ms, 0)}</td></tr>`).join('')}</table>`
+}
+
+function renderHistory() {
+  // Same colour as above: the selected run's label first, the compared run's second.
+  const lab = (r) => r && (r.label || r.env?.browser)
+  const sel = bench[$('runSel').value], cmp = $('cmpSel').value === '' ? null : bench[$('cmpSel').value]
+  const labels = [...new Set([lab(sel), lab(cmp), ...bench.map(lab)].filter(Boolean))].slice(0, 3)
+  $('histLegend').innerHTML = legend(labels)
+  const hist = (key, sizePick) => labels.map((lab) => ({
+    name: lab,
+    points: bench.map((r, i) => ({ r, i })).filter(({ r }) => (r.label || r.env?.browser) === lab)
+      .map(({ r, i }) => ({ x: i, y: M[key].get(r, sizePick(r)), label: runName(r) })).filter((p) => p.y != null),
+  }))
+  const xTicks = bench.map((_, i) => i)
+  const xFmt = (i) => '#' + (i + 1)
+  $('histCharts').innerHTML = bench.length < 2 ? '<p class="empty">Trends appear after two or more runs.</p>' :
+    [['strokeBlocked', 'Time per stroke on the biggest board (ms)'], ['panFps', 'Pan fps on the biggest board'], ['heap', 'JS memory on the biggest board (MB)']].map(([k, t]) =>
+      `<div class="card chart"><h3>${t}</h3><p class="note">Run number, oldest first.</p>${lineChart({ series: hist(k, maxSize), xLabel: 'run', unit: M[k].unit, ref: M[k].ref, xTicks, xFmt })}</div>`).join('')
+  $('runsTable').innerHTML = `<table><tr><th>#</th><th>When</th><th>Label</th><th>Browser</th><th>Commit</th><th class="n">Biggest board</th><th class="n">ms / stroke</th><th class="n">Pan fps</th><th class="n">Zoom fps</th><th class="n">JS MB</th><th class="n">Ready ms</th></tr>` +
+    bench.map((r, i) => { const n = maxSize(r); return `<tr><td>${i + 1}</td><td>${esc((r.startedAt || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(r.label)}</td><td>${esc(r.env?.browser)} ${esc((r.env?.browserVersion || '').split('.')[0])}${r.env?.headless ? ' (headless)' : ''}</td><td><code>${esc(r.target?.commit || '')}</code></td><td class="n">${n.toLocaleString()}</td><td class="n">${fmt(M.strokeBlocked.get(r, n))}</td><td class="n">${fmt(M.panFps.get(r, n))}</td><td class="n">${fmt(M.zoomFps.get(r, n))}</td><td class="n">${fmt(M.heap.get(r, n))}</td><td class="n">${fmt(r.load?.boardReadyMs, 0)}</td></tr>` }).join('') + '</table>'
+}
+
+function renderHud() {
+  if (!huds.length) { $('hud').innerHTML = '<p class="empty">None yet. Use the bookmarklet from <code>mbperf hud</code> during a lesson, then <code>mbperf import</code> the saved file.</p>'; return }
+  $('hud').innerHTML = huds.map((h) => {
+    const t0 = new Date(h.samples[0]?.t).getTime()
+    const pts = (k) => h.samples.map((s) => ({ x: (new Date(s.t).getTime() - t0) / 60000, y: s[k], label: s.t.slice(11, 19) })).filter((p) => p.y != null)
+    const worst = Math.max(...h.samples.map((s) => s.frames?.max || 0))
+    const lowFps = h.samples.filter((s) => s.fps != null && s.fps < 50).length
+    const span = (new Date(h.samples[h.samples.length - 1]?.t).getTime() - t0) / 60000
+    const xFmt = span < 3 ? (m) => Math.round(m * 60) + ' s' : (m) => fmt(m, 0) + ' min'
+    return `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 4px;font-size:14px">${esc(h.id)}</h3>
+      <p class="sub">${h.samples.length} samples of 2 s · ${lowFps} under 50 fps · worst frame ${fmt(worst, 0)} ms · pen ${fmt(Math.max(...h.samples.map((s) => s.penMovesPerSec || 0)), 0)} moves/s peak · ${esc(h.userAgent || '')}</p>
+      <div class="grid2"><div class="chart"><h3>Frames per second</h3>${lineChart({ series: [{ name: 'fps', points: pts('fps') }], xLabel: 'time into the lesson', unit: 'fps', ref: 60, xFmt })}</div>
+      <div class="chart"><h3>Main thread busy (%)</h3>${lineChart({ series: [{ name: 'busy', points: pts('blockedPct') }], xLabel: 'time into the lesson', unit: '%', xFmt })}</div></div></div>`
+  }).join('')
+}
+
+$('runSel').innerHTML = bench.map((r, i) => `<option value="${i}">${esc(runName(r))}</option>`).join('')
+$('runSel').value = String(bench.length - 1)
+$('cmpSel').innerHTML = '<option value="">(none)</option>' + bench.map((r, i) => `<option value="${i}">${esc(runName(r))}</option>`).join('')
+$('runSel').onchange = () => { render(); renderHistory() }
+$('cmpSel').onchange = () => { render(); renderHistory() }
+$('scSel').onchange = renderBottlenecks
+render(); renderHistory(); renderHud()
+</script>
+</body>
+</html>

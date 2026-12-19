@@ -1,0 +1,23 @@
+{
+  "name": "mbperf",
+  "version": "0.1.0",
+  "description": "Performance and bottleneck monitor for MathBoard (benchmarks, CPU profiles, dashboard, live HUD)",
+  "scripts": {
+    "run": "node bin/mbperf.mjs run",
+    "desktop": "node bin/mbperf.mjs desktop",
+    "report": "node bin/mbperf.mjs report",
+    "hud": "node bin/mbperf.mjs hud"
+  },
+  "dependencies": {
+    "playwright": "^1.63.0",
+    "source-map-js": "^1.3.0"
+  },
+  "type": "module",
+  "private": true,
+  "bin": {
+    "mbperf": "bin/mbperf.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
