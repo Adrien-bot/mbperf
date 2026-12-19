@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { serveDist } from '../lib/serve.mjs'
 import { runBrowser, PROBE_SOURCE } from '../lib/runner.mjs'
@@ -19,7 +20,7 @@ const common = {
   sizes: { type: 'string', default: '0,400,1500' },
   strokes: { type: 'string', default: '10' },
   points: { type: 'string', default: '60' },
-  scenarios: { type: 'string', default: 'draw,pan,zoom,idle' },
+  scenarios: { type: 'string', default: 'draw,pan,zoom,erase,select,shapes,text,matrix,formula,idle' },
   top: { type: 'string', default: '25' },
   width: { type: 'string', default: '1600' },
   height: { type: 'string', default: '900' },
@@ -43,7 +44,7 @@ run options:
   --channel chrome|msedge             use an installed Chrome instead of Playwright's
   --sizes 0,400,1500                  board sizes (strokes) to measure at
   --strokes 10 --points 60            strokes drawn per size, points per stroke
-  --scenarios draw,pan,zoom,idle
+  --scenarios draw,pan,zoom,erase,select,shapes,text,matrix,formula,idle
   --trace                             also save Chrome traces (open in https://ui.perfetto.dev)
   --label NAME                        name shown in the dashboard
   --repo PATH                         build PATH with source maps first (best function names)
@@ -77,6 +78,22 @@ function gitCommit(repo) {
   try { return execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim() } catch { return null }
 }
 
+// Uncommitted changes get their own build: "<commit>-dirty-<hash of the changes>".
+function gitBuildKey(repo) {
+  const commit = gitCommit(repo)
+  if (!commit) return null
+  try {
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 256 << 20 })
+    if (!git('status', '--porcelain').trim()) return commit
+    const hash = createHash('sha1').update(git('diff', 'HEAD'))
+    for (const file of git('ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean)) {
+      hash.update(file)
+      try { hash.update(fs.readFileSync(path.join(repo, file))) } catch {}
+    }
+    return `${commit}-dirty-${hash.digest('hex').slice(0, 8)}`
+  } catch { return commit }
+}
+
 async function cmdRun() {
   const { values } = parseArgs({
     args: rest, options: {
@@ -91,7 +108,7 @@ async function cmdRun() {
   let url = values.url, distDir = values.dist, server = null, commit = values.commit
   if (values.repo) {
     const repo = path.resolve(values.repo)
-    commit = commit || gitCommit(repo)
+    commit = commit || gitBuildKey(repo)
     distDir = path.join(root, '.cache', 'dist-' + (commit || 'local'))
     if (!fs.existsSync(path.join(distDir, 'index.html'))) {
       console.error(`[mbperf] building ${repo} with source maps -> ${distDir}`)

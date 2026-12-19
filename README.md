@@ -88,6 +88,26 @@ modified), serves it locally, runs every scenario at 0, 400 and 1,500 strokes,
 and writes `results/<run>.json` plus `results/dashboard.html`. Takes about two
 minutes.
 
+Scenarios (each at every board size):
+
+| Scenario | What it does |
+|---|---|
+| `draw` | 10 pen strokes, one move per frame |
+| `pan`, `zoom` | middle-button pan there and back; wheel zoom in and out |
+| `erase` | 4 eraser drags across the ink (cutting strokes), each undone |
+| `select` | Select tool: hover over ink, marquee a region, drag it, undo |
+| `shapes` | rectangles, ellipses, lines and arrows (R, C, L, A) |
+| `text` | text boxes typed with the Text tool |
+| `matrix` | 2x2 matrices with every cell typed |
+| `formula` | formulas through the Formula dialog |
+| `idle` | nothing, to see background work |
+
+Insert scenarios work in an empty part of the board (they pan away from the
+ink first). Each tool scenario reports time in event handlers, main-thread
+blocked time and frames, and `storageWrites`: saves and how many board objects
+those saves wrote to IndexedDB. If the app exposes `window.__MATHBOARD_PERF__`
+(the Adrien-bot fork does), its cache counters are saved per board size.
+
 ### 2. Benchmark the live site or any URL
 
 ```bash
@@ -167,7 +187,7 @@ DevTools or <https://www.speedscope.app>.
 | `--sizes` | `0,400,1500` | board sizes (strokes) to measure at |
 | `--strokes` | `10` | strokes drawn in real time per size |
 | `--points` | `60` | points per stroke (about one second of pen at 60 Hz) |
-| `--scenarios` | `draw,pan,zoom,idle` | which scenarios to run |
+| `--scenarios` | `draw,pan,zoom,erase,select,shapes,text,matrix,formula,idle` | which scenarios to run |
 | `--width --height --dpr` | `1600 900 1` | window size and pixel ratio |
 | `--label` | browser name | name in the dashboard |
 | `--commit` | from `--repo` | app version shown in the dashboard |
@@ -204,4 +224,7 @@ function and per source folder; `lib/report.mjs` fills `lib/dashboard.html`.
 - Synthetic pen events skip the operating system and the Wacom driver, so they
   show the app's cost, not driver latency. The HUD covers real pen input.
 - Headless rendering is software; use `--headed` for GPU numbers.
-- The draw scenario uses the default pen; other tools are not benchmarked yet.
+- Tool scenarios drive the app the way a user would (keyboard shortcuts, clicks,
+  the formula dialog, the matrix cell editor), so a renamed control or changed
+  shortcut makes that scenario fail; the failure is recorded in the run's
+  `errors` and the other scenarios still run.
