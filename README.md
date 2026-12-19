@@ -12,15 +12,68 @@ traces, [source-map-js](https://github.com/7rulnik/source-map-js) (BSD) to name
 minified functions, and [tauri-driver](https://v2.tauri.app/develop/tests/webdriver/)
 (MIT/Apache) for the desktop app.
 
-## Install (Ubuntu)
+## Install on Ubuntu, step by step
 
-```bash
-cd mbperf
-npm install
-npx playwright install chromium firefox   # browsers Playwright drives
-```
+Run these in a terminal. Each step says how to check it worked.
 
-Node 20 or newer. Nothing is installed globally.
+1. **Node.js 20 or newer** (standard packages):
+
+   ```bash
+   sudo apt install nodejs npm
+   node --version            # must print v20 or higher
+   ```
+
+   If your Ubuntu's `nodejs` is older than 20, use the snap instead:
+   `sudo snap install node --classic --channel=22`.
+
+2. **Get mbperf and its packages** (installed inside the folder only, nothing global):
+
+   ```bash
+   cd ~/Desktop/tutoring        # or wherever you keep projects
+   git clone https://github.com/Adrien-bot/mbperf
+   cd mbperf
+   npm install
+   ```
+
+3. **Browsers that Playwright drives**, plus the system libraries they need:
+
+   ```bash
+   npx playwright install chromium firefox
+   npx playwright install-deps chromium firefox   # asks for your password (uses apt)
+   ```
+
+   If `install-deps` says your Ubuntu version isn't supported, skip it and use
+   your installed Chrome or Chromium instead: add `--channel chrome` or
+   `--executable /usr/bin/chromium` to `run`.
+
+4. **A MathBoard checkout to measure** (only for `run --repo`), next to mbperf:
+
+   ```bash
+   cd ~/Desktop/tutoring
+   git clone https://github.com/Adrien-bot/mathboard   # skip if you already have it
+   cd mathboard && npm ci && cd ../mbperf
+   ```
+
+5. **Check it all works** with a short run (about 30 seconds):
+
+   ```bash
+   node bin/mbperf.mjs run --repo ../mathboard --sizes 0,100 --strokes 3 --label "smoke test"
+   xdg-open results/dashboard.html
+   ```
+
+6. **Optional, for the desktop app** (MathBoard .deb installed):
+
+   ```bash
+   sudo apt install webkit2gtk-driver cargo   # WebKit's WebDriver + Rust's cargo
+   cargo install tauri-driver --locked        # installs to ~/.cargo/bin
+   ~/.cargo/bin/tauri-driver &                # leave it running
+   node bin/mbperf.mjs desktop --app /usr/bin/mathboard --label "desktop"
+   ```
+
+To update later: `cd mbperf && git pull && npm install`.
+
+To remove everything: delete the `mbperf` folder, `~/.cache/ms-playwright`
+(the browsers) and, if installed, `~/.cargo/bin/tauri-driver`.
 
 ## Use
 
@@ -58,10 +111,9 @@ Chromium DevTools feature).
 
 ### 4. The desktop app
 
+With `tauri-driver` running (install step 6):
+
 ```bash
-sudo apt install webkit2gtk-driver        # WebKitGTK's WebDriver
-cargo install tauri-driver --locked
-tauri-driver &                            # leave running
 node bin/mbperf.mjs desktop --app /usr/bin/mathboard --label "desktop 1.18"
 ```
 
